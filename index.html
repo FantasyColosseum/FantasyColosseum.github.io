@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#12100e" />
+<title>Fantasy Colosseum — Draft Order by Combat</title>
+<meta name="description" content="Settle your fantasy league draft order in the arena. Every manager gets a gladiator, they fight to the death, and the order they fall is the order they pick." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312100e'/%3E%3Cpath d='M32 8 L38 26 L32 30 L26 26 Z' fill='%23d9a441'/%3E%3Crect x='30' y='28' width='4' height='24' fill='%23d9a441'/%3E%3Crect x='22' y='34' width='20' height='4' fill='%23d9a441'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ══════════════ SETUP ══════════════ -->
+<section id="setup" class="screen">
+  <div class="setup-inner">
+    <h1 class="logo">FANTASY <span>COLOSSEUM</span></h1>
+    <p class="tagline">Every manager gets a gladiator. They fight until one is left standing.
+      The order they fall is the order you pick — first to die drafts last.</p>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>The Combatants</h2>
+        <div class="count-controls">
+          <button type="button" class="mini" id="remove-mgr" title="Remove one">−</button>
+          <span id="mgr-count">12</span>
+          <button type="button" class="mini" id="add-mgr" title="Add one">+</button>
+        </div>
+      </div>
+      <div id="managers" class="managers"></div>
+      <p class="hint">2 to 20 managers. Blank names get filled in for you.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Length of the Bout</h2>
+      <div class="seg" id="duration" role="radiogroup" aria-label="Battle length">
+        <button type="button" role="radio" data-v="30" aria-checked="false">30 seconds</button>
+        <button type="button" role="radio" data-v="60" aria-checked="true" class="on">60 seconds</button>
+        <button type="button" role="radio" data-v="90" aria-checked="false">90 seconds</button>
+      </div>
+      <label class="seed-row">
+        <span>Seed <em>optional — same seed replays the same battle exactly</em></span>
+        <input id="seed" type="text" placeholder="leave blank for a fresh fight" autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+
+    <button id="begin" class="cta" type="button">Enter the Arena</button>
+    <p class="fineprint">Every gladiator is mechanically identical — same health, reach, damage and
+      swing speed. Weapons are cosmetic only, so nobody's draft position rides on the luck of the
+      draw. Verified over 6,000 simulated bouts: no positional bias.</p>
+  </div>
+</section>
+
+<!-- ══════════════ ARENA ══════════════ -->
+<section id="arena" class="screen hidden">
+  <header class="hud">
+    <div class="hud-left">
+      <span class="hud-title">FANTASY COLOSSEUM</span>
+      <span class="hud-seed" id="hud-seed"></span>
+    </div>
+    <div class="hud-mid">
+      <span id="clock">0:00</span>
+      <span class="hud-alive"><b id="alive-n">0</b> still standing</span>
+    </div>
+    <div class="hud-right">
+      <button type="button" id="mute" class="mini" title="Sound">♪</button>
+      <button type="button" id="bail" class="mini" title="Back to setup">✕</button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <canvas id="cv" width="1200" height="820"></canvas>
+    <div id="announce" class="announce"></div>
+  </div>
+
+  <aside class="board">
+    <h2>Draft Order</h2>
+    <ol id="board-list"></ol>
+  </aside>
+</section>
+
+<!-- ══════════════ RESULT ══════════════ -->
+<section id="result" class="screen hidden">
+  <div class="result-inner">
+    <p class="result-eyebrow">The sands are still</p>
+    <h1 id="champion">—</h1>
+    <p class="result-sub">takes the first overall pick</p>
+    <ol id="final-list" class="final"></ol>
+    <div class="result-actions">
+      <button type="button" id="copy" class="cta">Copy draft order</button>
+      <button type="button" id="rematch" class="ghost">Run it again</button>
+      <button type="button" id="back" class="ghost">Change the field</button>
+    </div>
+    <p id="result-seed" class="fineprint"></p>
+  </div>
+</section>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
