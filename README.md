@@ -18,6 +18,10 @@ is left standing. The order they fall is the order you pick.
    send the seed to the league and everyone can watch the identical fight.
 4. Hit **Enter the Arena** and watch it happen live. The scoreboard fills in from the
    bottom up as gladiators fall.
+5. When it is over, **Share the scoreboard** draws the final order as a poster-sized PNG
+   (1080px wide, stamped with the seed, bout length and date) and saves it. On a phone
+   it hands the image straight to the share sheet, so it goes to the league chat in one
+   tap. There is a preview on the page too, for a press-and-hold save.
 
 ## How a bout runs
 

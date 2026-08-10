@@ -7,7 +7,7 @@
 <title>Fantasy Colosseum: Draft Order by Combat</title>
 <meta name="description" content="Settle your fantasy league draft order in the arena. Every manager gets a gladiator, they fight to the death, and the order they fall is the order they pick." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312100e'/%3E%3Cpath d='M32 8 L38 26 L32 30 L26 26 Z' fill='%23d9a441'/%3E%3Crect x='30' y='28' width='4' height='24' fill='%23d9a441'/%3E%3Crect x='22' y='34' width='20' height='4' fill='%23d9a441'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="styles.css?v=2" />
+<link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
 
@@ -89,9 +89,14 @@
     <p class="result-sub">takes the first overall pick</p>
     <ol id="final-list" class="final"></ol>
     <div class="result-actions">
-      <button type="button" id="copy" class="cta">Copy draft order</button>
+      <button type="button" id="share" class="cta">Share the scoreboard</button>
+      <button type="button" id="copy" class="ghost">Copy as text</button>
       <button type="button" id="rematch" class="ghost">Run it again</button>
       <button type="button" id="back" class="ghost">Change the field</button>
+    </div>
+    <div id="share-out" class="share-out hidden">
+      <img id="share-img" alt="Final draft order" />
+      <p class="share-note">Saved to your downloads. On a phone, press and hold the image to save or send it.</p>
     </div>
     <p id="result-seed" class="fineprint"></p>
   </div>
@@ -99,7 +104,7 @@
 
 <!-- version tags so a returning viewer never gets a half-updated
      arena: a stale app.js against a fresh engine.js just stands there -->
-<script src="engine.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="engine.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

@@ -658,8 +658,228 @@
     });
     $("result-seed").textContent = "Seed " + state.seedText + " · " + state.duration +
       "-second bout · re-run with this seed to reproduce it exactly.";
+    $("share-out").classList.add("hidden");
+    $("share-img").removeAttribute("src");
     $("arena").classList.add("hidden");
     $("result").classList.remove("hidden");
+  }
+
+  /* ══════════════ shareable scoreboard ══════════════
+     Drawn on its own canvas at poster resolution rather than screenshotting
+     the page, so it survives being forwarded around a league group chat. */
+
+  function rrect(c, x, y, w, h, r) {
+    c.beginPath();
+    if (c.roundRect) { c.roundRect(x, y, w, h, r); return; }
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  /* Canvas letter-spacing is not everywhere yet, and the tracked small caps
+     are half the look, so space it by hand. */
+  function tracked(c, text, cx, y, spacing) {
+    var chars = String(text).split("");
+    var total = 0, i;
+    for (i = 0; i < chars.length; i++) total += c.measureText(chars[i]).width + spacing;
+    total -= spacing;
+    var x = cx - total / 2;
+    var prev = c.textAlign;
+    c.textAlign = "left";
+    for (i = 0; i < chars.length; i++) {
+      c.fillText(chars[i], x, y);
+      x += c.measureText(chars[i]).width + spacing;
+    }
+    c.textAlign = prev;
+  }
+
+  function fitFont(c, text, weight, family, start, maxW) {
+    var size = start;
+    do {
+      c.font = weight + " " + size + "px " + family;
+      if (c.measureText(text).width <= maxW) break;
+      size -= 2;
+    } while (size > 20);
+    return size;
+  }
+
+  var DISPLAY = '"Cinzel", Georgia, serif';
+  var BODY = '"Inter", system-ui, -apple-system, sans-serif';
+
+  function buildShareCard() {
+    var sim = state.sim;
+    var order = sim.draftOrder();
+    var n = order.length;
+
+    var W = 1080;
+    var rowH = n <= 12 ? 62 : n <= 16 ? 52 : 44;
+    var headTop = 356, footH = 132, pad = 92;
+    var H = headTop + n * rowH + (n - 1) * 6 + footH;
+
+    var c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    var g = c.getContext("2d");
+
+    /* backdrop */
+    g.fillStyle = "#12100e";
+    g.fillRect(0, 0, W, H);
+    var glow = g.createRadialGradient(W / 2, 40, 20, W / 2, 40, 760);
+    glow.addColorStop(0, "rgba(217,164,65,.20)");
+    glow.addColorStop(1, "rgba(217,164,65,0)");
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+
+    g.strokeStyle = "rgba(217,164,65,.30)"; g.lineWidth = 2;
+    rrect(g, 22, 22, W - 44, H - 44, 20); g.stroke();
+    g.strokeStyle = "rgba(217,164,65,.14)"; g.lineWidth = 1;
+    rrect(g, 34, 34, W - 68, H - 68, 14); g.stroke();
+
+    /* the little gladius from the favicon */
+    g.save();
+    g.translate(W / 2, 92);
+    g.fillStyle = "#d9a441";
+    g.beginPath();
+    g.moveTo(0, -26); g.lineTo(11, 8); g.lineTo(0, 16); g.lineTo(-11, 8);
+    g.closePath(); g.fill();
+    g.fillRect(-4, 12, 8, 42);
+    g.fillRect(-20, 22, 40, 8);
+    g.restore();
+
+    g.textAlign = "center";
+    g.fillStyle = "#d9a441";
+    g.font = "700 27px " + DISPLAY;
+    tracked(g, "FANTASY COLOSSEUM", W / 2, 178, 7);
+
+    g.fillStyle = "#a1968a";
+    g.font = "600 16px " + BODY;
+    tracked(g, "THE SANDS ARE STILL", W / 2, 218, 5);
+
+    var champ = order[0];
+    var size = fitFont(g, champ.name, "700", DISPLAY, 82, W - 260);
+    g.fillStyle = "#f0cd7d";
+    g.font = "700 " + size + "px " + DISPLAY;
+    g.fillText(champ.name, W / 2, 292);
+
+    g.fillStyle = "#a1968a";
+    g.font = "400 21px " + BODY;
+    g.fillText("takes the first overall pick", W / 2, 326);
+
+    /* the order */
+    var rowW = W - pad * 2;
+    var y = headTop;
+    order.forEach(function (o) {
+      var f = sim.fighters[o.id];
+      var champRow = o.rank === 1;
+
+      if (champRow) {
+        var lg = g.createLinearGradient(pad, 0, pad + rowW, 0);
+        lg.addColorStop(0, "rgba(217,164,65,.26)");
+        lg.addColorStop(1, "rgba(217,164,65,.05)");
+        g.fillStyle = lg;
+        rrect(g, pad, y, rowW, rowH, 12); g.fill();
+        g.strokeStyle = "#d9a441"; g.lineWidth = 1.5;
+        rrect(g, pad, y, rowW, rowH, 12); g.stroke();
+      } else {
+        g.fillStyle = "rgba(255,255,255,.035)";
+        rrect(g, pad, y, rowW, rowH, 12); g.fill();
+      }
+
+      var mid = y + rowH / 2;
+      g.textBaseline = "middle";
+
+      g.textAlign = "right";
+      g.fillStyle = champRow ? "#e8c887" : "#8d8377";
+      g.font = "600 " + (rowH > 50 ? 22 : 19) + "px " + BODY;
+      g.fillText(o.rank + ".", pad + 62, mid);
+
+      g.fillStyle = f.color;
+      rrect(g, pad + 82, mid - 7, 14, 14, 4); g.fill();
+
+      g.textAlign = "left";
+      g.fillStyle = champRow ? "#f5e2b6" : "#efe7da";
+      g.font = "600 " + (rowH > 50 ? 27 : 22) + "px " + BODY;
+      g.fillText(o.name, pad + 112, mid);
+
+      g.textAlign = "right";
+      g.fillStyle = "#8d8377";
+      g.font = "400 " + (rowH > 50 ? 19 : 17) + "px " + BODY;
+      g.fillText(o.kills + (o.kills === 1 ? " kill" : " kills"), pad + rowW - 22, mid);
+
+      g.textBaseline = "alphabetic";
+      y += rowH + 6;
+    });
+
+    /* footer */
+    var fy = H - footH + 46;
+    g.textAlign = "center";
+    g.strokeStyle = "rgba(217,164,65,.18)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(pad, fy - 34); g.lineTo(W - pad, fy - 34); g.stroke();
+
+    var when = new Date().toLocaleDateString(undefined,
+      { year: "numeric", month: "long", day: "numeric" });
+    g.fillStyle = "#a1968a";
+    g.font = "400 19px " + BODY;
+    g.fillText("Seed " + state.seedText + "  ·  " + state.duration +
+      "-second bout  ·  " + when, W / 2, fy);
+    g.fillStyle = "#7d7368";
+    g.font = "400 17px " + BODY;
+    g.fillText("fantasycolosseum.github.io", W / 2, fy + 30);
+
+    return c;
+  }
+
+  function shareScoreboard() {
+    var btn = $("share");
+    var label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Drawing it up";
+
+    var ready = (document.fonts && document.fonts.load)
+      ? Promise.all([
+          document.fonts.load('700 82px "Cinzel"'),
+          document.fonts.load('600 27px "Inter"'),
+          document.fonts.load('400 19px "Inter"')
+        ]).catch(function () { })
+      : Promise.resolve();
+
+    ready.then(function () {
+      var canvas = buildShareCard();
+      var name = "fantasy-colosseum-draft-" +
+        String(state.seedText).replace(/[^a-z0-9]/gi, "") + ".png";
+
+      $("share-img").src = canvas.toDataURL("image/png");
+      $("share-out").classList.remove("hidden");
+
+      canvas.toBlob(function (blob) {
+        if (!blob) { done("Could not draw it"); return; }
+        var file = null;
+        try { file = new File([blob], name, { type: "image/png" }); } catch (e) { }
+
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+          navigator.share({ files: [file], title: "Fantasy Colosseum draft order" })
+            .then(function () { done(label); })
+            .catch(function () { download(blob, name); done("Saved"); });
+          return;
+        }
+        download(blob, name);
+        done("Saved");
+      }, "image/png");
+    });
+
+    function download(blob, name) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+    function done(txt) {
+      btn.disabled = false;
+      btn.textContent = txt;
+      if (txt !== label) setTimeout(function () { btn.textContent = label; }, 2200);
+    }
   }
 
   function copyOrder() {
@@ -709,6 +929,7 @@
       $("setup").classList.remove("hidden");
     });
     $("copy").addEventListener("click", copyOrder);
+    $("share").addEventListener("click", shareScoreboard);
     $("mute").addEventListener("click", function () {
       state.muted = !state.muted;
       $("mute").textContent = state.muted ? "♪̸" : "♪";
