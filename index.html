@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#12100e" />
-<title>Fantasy Colosseum — Draft Order by Combat</title>
+<title>Fantasy Colosseum: Draft Order by Combat</title>
 <meta name="description" content="Settle your fantasy league draft order in the arena. Every manager gets a gladiator, they fight to the death, and the order they fall is the order they pick." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312100e'/%3E%3Cpath d='M32 8 L38 26 L32 30 L26 26 Z' fill='%23d9a441'/%3E%3Crect x='30' y='28' width='4' height='24' fill='%23d9a441'/%3E%3Crect x='22' y='34' width='20' height='4' fill='%23d9a441'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="styles.css" />
@@ -15,8 +15,9 @@
 <section id="setup" class="screen">
   <div class="setup-inner">
     <h1 class="logo">FANTASY <span>COLOSSEUM</span></h1>
-    <p class="tagline">Every manager gets a gladiator. They fight until one is left standing.
-      The order they fall is the order you pick — first to die drafts last.</p>
+    <p class="tagline">Every manager gets a gladiator. They are paired off across the sand and
+      fight until one is left standing. The order they fall is the order you pick.
+      First to die drafts last.</p>
 
     <div class="panel">
       <div class="panel-head">
@@ -39,15 +40,16 @@
         <button type="button" role="radio" data-v="90" aria-checked="false">90 seconds</button>
       </div>
       <label class="seed-row">
-        <span>Seed <em>optional — same seed replays the same battle exactly</em></span>
+        <span>Seed <em>optional. The same seed replays the same battle exactly</em></span>
         <input id="seed" type="text" placeholder="leave blank for a fresh fight" autocomplete="off" spellcheck="false" />
       </label>
     </div>
 
     <button id="begin" class="cta" type="button">Enter the Arena</button>
-    <p class="fineprint">Every gladiator is mechanically identical — same health, reach, damage and
-      swing speed. Weapons are cosmetic only, so nobody's draft position rides on the luck of the
-      draw. Verified over 6,000 simulated bouts: no positional bias.</p>
+    <p class="fineprint">Every gladiator is mechanically identical: same health, reach, damage,
+      swing speed and odds of landing, blocking or parrying. Weapons are cosmetic only, so nobody's
+      draft position rides on the luck of the draw. Verified over 16,000 simulated bouts: no
+      positional bias.</p>
   </div>
 </section>
 
@@ -83,7 +85,7 @@
 <section id="result" class="screen hidden">
   <div class="result-inner">
     <p class="result-eyebrow">The sands are still</p>
-    <h1 id="champion">—</h1>
+    <h1 id="champion">&hellip;</h1>
     <p class="result-sub">takes the first overall pick</p>
     <ol id="final-list" class="final"></ol>
     <div class="result-actions">
