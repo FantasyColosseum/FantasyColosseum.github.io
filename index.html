@@ -7,7 +7,7 @@
 <title>Fantasy Colosseum: Draft Order by Combat</title>
 <meta name="description" content="Settle your fantasy league draft order in the arena. Every manager gets a gladiator, they fight to the death, and the order they fall is the order they pick." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312100e'/%3E%3Cpath d='M32 8 L38 26 L32 30 L26 26 Z' fill='%23d9a441'/%3E%3Crect x='30' y='28' width='4' height='24' fill='%23d9a441'/%3E%3Crect x='22' y='34' width='20' height='4' fill='%23d9a441'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="styles.css?v=3" />
+<link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
 
@@ -48,7 +48,9 @@
     <button id="begin" class="cta" type="button">Enter the Arena</button>
     <p class="fineprint">Every gladiator is mechanically identical: same health, reach, damage,
       swing speed and odds of landing, blocking or parrying. Weapons are cosmetic only, so nobody's
-      draft position rides on the luck of the draw. Verified over 16,000 simulated bouts: no
+      draft position rides on the luck of the draw. Managers are dealt into the arena at random
+      before the gate opens, and neither your name nor the row you typed it into is ever read by
+      the fight. Ties at the bell break at random. Verified over 78,000 simulated bouts: no
       positional bias.</p>
   </div>
 </section>
@@ -63,6 +65,7 @@
     <div class="hud-mid">
       <span id="clock">0:00</span>
       <span class="hud-alive"><b id="alive-n">0</b> still standing</span>
+      <span class="hud-crowd" id="crowd-mood">the crowd is watching</span>
     </div>
     <div class="hud-right">
       <button type="button" id="mute" class="mini" title="Sound">♪</button>
@@ -104,7 +107,7 @@
 
 <!-- version tags so a returning viewer never gets a half-updated
      arena: a stale app.js against a fresh engine.js just stands there -->
-<script src="engine.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="engine.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

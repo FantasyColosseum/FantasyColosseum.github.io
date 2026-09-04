@@ -37,25 +37,84 @@ When a duel ends, the victor gets a moment to recover and then strides across th
 to meet whoever comes free next. As the clock runs down the sands close in and every
 blow hits harder, so the field never stalls.
 
+## The stadium
+
+The sand is ringed by a stone bowl. A podium wall with barred gates sits at the lip of
+the arena, then three banked tiers of seating cut through by stairs, then an arcade of
+arches along the rim with the awning masts above it. Rings further out are lifted up the
+screen, so the far stands climb behind the fight and the near stands run off the bottom
+of the frame.
+
+There is an emperor's box cut into the first tier on the far side, banners hung over the
+wall between the gates, braziers burning along the walkway and an awning slung between
+the masts.
+
+The stands are full, and the crowd is watching the actual fight. It bobs while nothing
+is happening, rises and jumps for a landed blow, and roars for a kill. Let the bout go
+quiet for a few seconds and the mood turns: the colour drains out of the stands, they
+start swaying and jeering, and the odd piece of fruit comes over the wall. The HUD says
+which way they are leaning. None of it touches the simulation — the crowd reacts to the
+fight, it never influences it, so a seed still replays exactly.
+
+All the masonry is baked into an offscreen canvas once per size. Only the crowd is
+redrawn each frame.
+
 ## On fairness
 
-This decides real stakes, so the simulation is deliberately even-handed:
+This decides real stakes, so the simulation is deliberately even-handed.
 
-- Every gladiator has identical health, reach, damage, swing rate, movement speed, and
-  identical odds of landing, blocking and parrying.
-- **Weapons are cosmetic only.** Whoever draws the trident has no advantage over
-  whoever draws the sica. Otherwise the weapon roll would quietly be the draft.
-- Nothing about a fighter is derived from their seat number, down to which corner they
-  pace in while waiting. Pairings, stations and starting angles all come off the seeded
-  RNG.
-- Which fighter gets to act first within a tick rotates every tick, because acting
-  first is worth a sliver of an advantage and it must not always fall to seat one.
-- The closing ring and the rising "fury" damage multiplier apply to everyone equally.
-  They exist so the bout fits the clock you picked.
+**The row you typed your name into cannot matter.** Before a bout starts, the managers
+are dealt into arena slots by a shuffle. Whatever an arena slot might quietly be worth
+— acting a fraction earlier in a tick, standing at one station rather than another — it
+is not attached to the manager in row one. Inside the engine a fighter carries exactly
+two things derived from their manager: the name and the pip colour. Neither is ever
+read by the simulation; `name` is written once and read back only to print the result.
+So seat number is not "measured to be harmless", it is structurally unable to reach the
+fight.
 
-Verified over 16,000 simulated bouts. Finishing position was tested against the null
-distribution of a genuinely random draft order, generated the same way; the observed
-spread sits inside it, and mean draft position is flat across every seat.
+**Your name cannot matter.** Nothing hashes it, sorts by it, or seeds anything from it.
+The only text that reaches the generator is the seed.
+
+**Everything else is identical.** Same health, reach, damage, swing rate, movement
+speed, and the same odds of landing, blocking and parrying. **Weapons are cosmetic
+only** — whoever draws the trident has no advantage over whoever draws the sica,
+otherwise the weapon roll would quietly be the draft. The closing ring and the rising
+"fury" damage multiplier apply to everyone equally; they exist so the bout fits the
+clock you picked. Which fighter acts first within a tick rotates every tick.
+
+**Ties at the bell are broken at random.** If the clock runs out, whoever is standing is
+ranked by health remaining, worst off falling first. Two fighters can hold exactly the
+same health — most often both untouched at a full hundred — and that needs a
+tie-break. It used to fall to the lower seat number, which handed the earlier rows the
+worse half of every tie, and ties cluster at full health, which is the top of the draft.
+The survivors are now shuffled before the sort, so equal health resolves uniformly at
+random.
+
+**The randomness itself.** The bout runs on sfc32, a 128-bit generator, seeded through
+cyrb128 so the whole seed string reaches it rather than being folded into one 32-bit
+word first. A blank seed box draws eight characters from the browser's cryptographic
+generator, not `Math.random`.
+
+### What the tests show
+
+`node sim-test.js fair <managers> <bouts> <seed-prefix> <seconds>` runs the bouts
+headless and tallies each manager's finishing position **by their seat**, then checks
+four things separately, because a bias can hide in one while the others look clean: the
+chance of the first pick, the chance of the last, the average pick, and the shape of the
+whole distribution.
+
+| Field | Bouts | First-pick χ² | Full-table χ² | Slope of mean pick vs seat |
+|---|---|---|---|---|
+| 2 managers, 60s | 20,000 | 0.2 (df 1) | 0.4 (df 1) | +0.003 |
+| 8 managers, 30s | 40,000 | 5.2 (df 7) | 48.9 (df 49) | −0.0004 |
+| 12 managers, 60s | 12,000 | 8.0 (df 11) | 114.3 (df 121) | −0.002 |
+| 20 managers, 30s | 6,000 | 26.8 (df 19) | 395.4 (df 361) | −0.005 |
+
+A χ² near its degrees of freedom is what a fair draft looks like. The slope is the one
+number that would expose "earlier rows draft better" if it were happening: across a
+20-manager field the largest of these adds up to under a tenth of a single pick, and the
+sign flips between fields, which is noise rather than an effect. Head to head over 20,000
+bouts the split was 10,033 / 9,967. That is 78,000 bouts in all.
 
 ## Files
 
@@ -64,7 +123,7 @@ spread sits inside it, and mean draft position is flat across every seat.
 | `index.html` | The three screens: setup, arena, result |
 | `styles.css` | All styling |
 | `engine.js` | The simulation. No DOM or canvas references, so it also runs under node for the fairness tests |
-| `app.js` | Canvas renderer, sound, and the UI wiring |
-| `sim-test.js` | Headless pacing and fairness harness: `node sim-test.js pace`, `node sim-test.js fair 12 4000` |
+| `app.js` | Canvas renderer, the stadium and its crowd, sound, and the UI wiring |
+| `sim-test.js` | Headless pacing and fairness harness: `node sim-test.js pace`, `node sim-test.js fair 12 4000 A 60` |
 
 No build step, no dependencies, no framework. Open `index.html` and it runs.

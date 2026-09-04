@@ -25,25 +25,49 @@ function pacing(n, dur, trials) {
   };
 }
 
+/* Seat m is the row a manager typed their name into. Nothing about the draft
+   may depend on it: not the chance of the first pick, not the chance of the
+   last, not the average pick, and not the shape of the distribution in
+   between. Each is checked separately, because a bias can hide in one while
+   the others look clean. */
 function fairness(n, dur, trials) {
   const tally = Array.from({ length: n }, () => new Array(n).fill(0));
+  const sum = new Array(n).fill(0);
   for (let i = 0; i < trials; i++) {
-    const s = run(n, dur, (process.argv[5]||"F") + i + "x" + n);
-    s.fighters.forEach(f => { tally[f.id][f.rank - 1]++; });
+    const s = run(n, dur, (process.argv[5] || "F") + i + "x" + n);
+    /* index by the manager's seat, which is the name they were given, not by
+       the arena slot the engine dealt them into */
+    s.fighters.forEach(f => {
+      const seat = +f.name.slice(1);
+      tally[seat][f.rank - 1]++;
+      sum[seat] += f.rank;
+    });
   }
   const exp = trials / n;
   let chi = 0;
-  for (let id = 0; id < n; id++) {
-    let c = 0;
-    for (let r = 0; r < n; r++) c += (tally[id][r] - exp) ** 2 / exp;
-    chi += c;
-  }
-  // chi-square over the whole table, (n-1)^2 df
-  let firstPick = new Array(n).fill(0);
-  for (let id = 0; id < n; id++) firstPick[id] = tally[id][0];
-  const e2 = trials / n;
-  const chiFirst = firstPick.reduce((a, v) => a + (v - e2) ** 2 / e2, 0);
-  return { chiTable: chi.toFixed(1), df: (n - 1) ** 2, chiFirst: chiFirst.toFixed(1), dfFirst: n - 1, firstPick };
+  for (let seat = 0; seat < n; seat++)
+    for (let r = 0; r < n; r++) chi += (tally[seat][r] - exp) ** 2 / exp;
+
+  const firstPick = tally.map(row => row[0]);
+  const lastPick = tally.map(row => row[n - 1]);
+  const chiOf = col => col.reduce((a, v) => a + (v - exp) ** 2 / exp, 0);
+
+  /* least-squares slope of mean pick against seat number: the single number
+     that would show "earlier rows draft better" if it were happening */
+  const mean = sum.map(v => v / trials);
+  const mx = (n - 1) / 2, my = (n + 1) / 2;
+  let num = 0, den = 0;
+  for (let x = 0; x < n; x++) { num += (x - mx) * (mean[x] - my); den += (x - mx) ** 2; }
+
+  return {
+    chiTable: chi.toFixed(1), df: (n - 1) ** 2,
+    chiFirst: chiOf(firstPick).toFixed(1),
+    chiLast: chiOf(lastPick).toFixed(1),
+    dfCol: n - 1,
+    slope: (num / den).toFixed(5),
+    mean: mean.map(v => v.toFixed(3)),
+    firstPick
+  };
 }
 
 const mode = process.argv[2] || "pace";
@@ -54,8 +78,12 @@ if (mode === "pace") {
   }
 } else {
   const n = +(process.argv[3] || 12), trials = +(process.argv[4] || 600);
-  const r = fairness(n, 60, trials);
-  console.log(`n=${n} trials=${trials}`);
-  console.log(`  full table chi2 ${r.chiTable} (df ${r.df})`);
-  console.log(`  first pick chi2 ${r.chiFirst} (df ${r.dfFirst})  counts ${r.firstPick.join(",")}`);
+  const dur = +(process.argv[6] || 60);
+  const r = fairness(n, dur, trials);
+  console.log(`n=${n} dur=${dur} trials=${trials}   expected mean pick ${(n + 1) / 2}`);
+  console.log(`  full table chi2  ${r.chiTable} (df ${r.df})`);
+  console.log(`  first pick chi2  ${r.chiFirst} (df ${r.dfCol})  counts ${r.firstPick.join(",")}`);
+  console.log(`  last pick  chi2  ${r.chiLast} (df ${r.dfCol})`);
+  console.log(`  mean pick by seat ${r.mean.join(" ")}`);
+  console.log(`  slope of mean pick vs seat ${r.slope}`);
 }

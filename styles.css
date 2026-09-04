@@ -125,6 +125,10 @@ button { font-family: inherit; }
 #clock { font-family: var(--display); font-size: 26px; font-variant-numeric: tabular-nums; }
 .hud-alive { font-size: 12.5px; color: var(--muted); }
 .hud-alive b { color: var(--text); font-variant-numeric: tabular-nums; }
+.hud-crowd {
+  font-size: 12.5px; color: var(--muted); font-style: italic;
+  transition: color .3s ease; white-space: nowrap;
+}
 .hud-right { display: flex; gap: 8px; }
 
 .stage { position: relative; overflow: hidden; background: #0c0a08; }

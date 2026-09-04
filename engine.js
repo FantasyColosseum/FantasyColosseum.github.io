@@ -45,6 +45,47 @@
     return h >>> 0;
   }
 
+  /* ---------- the generator the fight actually runs on -----------------
+     mulberry32 above keeps a 32-bit state, which is fine for scattering
+     crowd flecks but is a poor thing to hang a draft on: it can only ever
+     produce four billion distinct fights, and a seed string collapses into
+     it through a single 32-bit hash. The bout uses sfc32 with a 128-bit
+     state, seeded through cyrb128 so the whole seed string reaches the
+     generator instead of being folded down to one word first. */
+  function cyrb128(str) {
+    var h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762, i, k;
+    for (i = 0; i < str.length; i++) {
+      k = str.charCodeAt(i);
+      h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+      h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+      h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+      h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+    }
+    h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
+    h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+    h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
+    h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+    return [(h1 ^ h2 ^ h3 ^ h4) >>> 0, (h2 ^ h1) >>> 0, (h3 ^ h1) >>> 0, (h4 ^ h1) >>> 0];
+  }
+  function sfc32(a, b, c, d) {
+    return function () {
+      a |= 0; b |= 0; c |= 0; d |= 0;
+      var t = (((a + b) | 0) + d) | 0;
+      d = (d + 1) | 0;
+      a = b ^ (b >>> 9);
+      b = (c + (c << 3)) | 0;
+      c = (c << 21) | (c >>> 11);
+      c = (c + t) | 0;
+      return (t >>> 0) / 4294967296;
+    };
+  }
+  function rngFromString(s) {
+    var w = cyrb128(String(s));
+    var r = sfc32(w[0], w[1], w[2], w[3]);
+    for (var i = 0; i < 16; i++) r();   // let the state mix before it is used
+    return r;
+  }
+
   /* ---------- cosmetic weapon set ------------------------------------- */
   var WEAPONS = [
     { id: "gladius", name: "Gladius", len: 16, blade: "#d8dce6", hilt: "#8a6a3a", kind: "sword" },
@@ -124,7 +165,7 @@
     this.duration = opts.duration || 60;
     this.seedText = String(opts.seed || "");
     this.seed = seedFromString(this.seedText);
-    this.rng = makeRng(this.seed);
+    this.rng = rngFromString(this.seedText);
     this.arenaR = opts.arenaR || 300;
     this.cx = opts.cx || 0;
     this.cy = opts.cy || 0;
@@ -160,15 +201,26 @@
     this.dmgScale = (opts.dmgScale != null) ? opts.dmgScale
       : Math.max(CFG.minScale, CFG.baseScale * this.swingEvery / rawSwing);
 
-    this.fighters = names.map(function (name, i) {
+    /* Managers are dealt into arena slots at random before anything else
+       happens. Seat number already had no say in the fight, but this makes
+       that structural rather than a property to be re-argued every time the
+       engine changes: whatever an arena slot might quietly be worth, it is
+       not attached to the manager who typed their name into row one. The
+       name and the colour ride along with the manager, so the pip beside a
+       name on the setup screen is still that manager's gladiator. */
+    var seats = [];
+    for (var q = 0; q < n; q++) seats.push(q);
+    this._shuffle(seats);
+
+    this.fighters = seats.map(function (mgr, i) {
       /* Nothing about a fighter may be derived from their seat number, or
          seat number quietly becomes a factor in the draft. Even the corner
          they pace in while waiting is drawn from the RNG. */
       var a = this.rng() * TAU;
       return {
         id: i,
-        name: name,
-        color: PALETTE[i % PALETTE.length],
+        name: names[mgr],
+        color: PALETTE[mgr % PALETTE.length],
         weapon: WEAPONS[Math.floor(this.rng() * WEAPONS.length)],
         x: this.cx + Math.cos(a) * this.arenaR * 0.86,
         y: this.cy + Math.sin(a) * this.arenaR * 0.86 * 0.82,
@@ -581,11 +633,19 @@
       }
     }
 
-    /* the emperor's verdict: never run past the bell */
+    /* The emperor's verdict: never run past the bell. Whoever is standing is
+       ranked by the health they have left, worst off falling first.
+
+       Two survivors can hold exactly the same health — most often both
+       untouched at a full hundred — and something has to separate them. It
+       must not be seat number: that would hand the earlier rows the worse
+       half of every tie, and ties cluster at full health, which is the top
+       of the draft. So the survivors are shuffled first and then sorted on
+       health alone. The sort is stable, so equal health keeps the shuffled
+       order, which is uniformly random. */
     if (!this.over && this.t >= this.duration) {
-      var left = this.aliveList().slice().sort(function (a, b) {
-        return a.hp - b.hp || a.id - b.id;
-      });
+      var left = this._shuffle(this.aliveList());
+      left.sort(function (a, b) { return a.hp - b.hp; });
       while (left.length > 1 && !this.over) this._kill(left.shift(), null);
     }
   };
@@ -599,6 +659,7 @@
   Sim.CFG = CFG;
   Sim.PALETTE = PALETTE;
   Sim.makeRng = makeRng;
+  Sim.rngFromString = rngFromString;
   Sim.seedFromString = seedFromString;
   return Sim;
 });
