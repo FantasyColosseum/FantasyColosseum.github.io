@@ -148,6 +148,7 @@
     });
     state.particles = []; state.corpses = []; state.blood = []; state.floats = [];
     state.shakes = 0; state.lastEvent = 0;
+    camReset();
 
     Stadium.reset();
     Stadium.bed(true);
@@ -192,6 +193,7 @@
 
   var announceTimer = 0;
   function announce(text, colour) {
+    if (CAM && CAM.playing) return;
     var el = $("announce");
     el.textContent = text;
     el.style.color = colour || "var(--gold-lt)";
@@ -310,9 +312,11 @@
         Stadium.cheer(1);
         setTimeout(function () { Stadium.cheer(0.9); }, 420);
         fillSlot(1, w, true);
-        announce(w.name + " stands alone", "#f0cd7d");
-        blip(523, 0.6, "triangle", 0.08);
-        setTimeout(function () { blip(784, 0.7, "triangle", 0.07); }, 180);
+        if (!camWillPlay()) {
+          announce(w.name + " stands alone", "#f0cd7d");
+          blip(523, 0.6, "triangle", 0.08);
+          setTimeout(function () { blip(784, 0.7, "triangle", 0.07); }, 180);
+        }
       }
     }
     state.lastEvent = sim.events.length;
@@ -1201,6 +1205,914 @@
     ctx.globalAlpha = 1;
   }
 
+  /* ══════════════════════════════════════════════════════════════════════
+     THE KILL CAM
+
+     The blow that settles first pick against second goes past in about
+     three frames at full speed, which is no way to treat the one moment of
+     the bout anybody will argue about afterwards. So the closing seconds of
+     the final duel are recorded as they happen — the simulation already
+     advances in fixed 120Hz slices, so one frame per slice is the fight
+     itself and not a re-run of it — and then played back slow, close, and
+     with far more of a fighter drawn than the wide shot can afford.
+
+     The fall is authored rather than recorded. The simulation stops the
+     instant health crosses zero, so there is nothing after the contact to
+     replay, and a body going down wants hand timing anyway.
+
+     None of this can reach the draft. It runs after the bout is decided,
+     off a buffer of positions, and the only thing random in it is which way
+     the blood goes.
+     ══════════════════════════════════════════════════════════════════ */
+
+  var KC = {
+    total:   6.00,
+    cutIn:   0.42,   // letterbox slides in over this
+    contact: 3.05,   // the blow lands
+    stop:    0.34,   // hit-stop, held on the frame of impact
+    fallEnd: 4.95,   // body down and still by here
+    pre:     1.20    // seconds of run-up replayed
+  };
+  /* the same slot, when the clock beat them to it */
+  var VC = { thumbIn: 1.45, thumbTurn: 2.35, fallAt: 2.80, fallEnd: 4.70 };
+
+  var CAM = {
+    cap: 340, buf: null, head: 0, len: 0, on: false, ids: null,
+    playing: false, pending: 0, done: false,
+    mode: "kill", t: 0, frames: null, roll: 0,
+    back: null, vig: null, backW: 0, backH: 0,
+    killT: 0, hit: null, loser: -1, victor: -1,
+    a: null, b: null, blur: 0, flash: 0, shake: 0, roared: false
+  };
+
+  function camSlotF() {
+    return { x: 0, y: 0, facing: 0, st: "", stT: 0, hp: 0, bob: 0, stride: 0 };
+  }
+  function camCopy(d, f) {
+    d.x = f.x; d.y = f.y; d.facing = f.facing; d.st = f.st; d.stT = f.stT;
+    d.hp = f.hp; d.bob = f.bob; d.stride = f.stride;
+  }
+  function camReset() {
+    CAM.on = false; CAM.len = 0; CAM.head = 0; CAM.ids = null;
+    CAM.playing = false; CAM.pending = 0; CAM.done = false;
+    CAM.frames = null; CAM.flash = 0; CAM.shake = 0; CAM.roared = false;
+    CAM.back = null; CAM.vig = null;
+  }
+
+  /* Recording only starts when two are left, which is exactly the duel the
+     camera wants and keeps the buffer to two fighters instead of twenty. */
+  function camRecord(sim) {
+    if (!CAM.buf) {
+      CAM.buf = [];
+      for (var i = 0; i < CAM.cap; i++) CAM.buf.push({ t: 0, a: camSlotF(), b: camSlotF() });
+    }
+    if (!CAM.on) {
+      var al = sim.aliveList();
+      if (al.length !== 2) return;
+      CAM.on = true; CAM.ids = [al[0].id, al[1].id]; CAM.len = 0; CAM.head = 0;
+    }
+    var s = CAM.buf[CAM.head];
+    s.t = sim.t;
+    camCopy(s.a, sim.fighters[CAM.ids[0]]);
+    camCopy(s.b, sim.fighters[CAM.ids[1]]);
+    CAM.head = (CAM.head + 1) % CAM.cap;
+    if (CAM.len < CAM.cap) CAM.len++;
+  }
+
+  function camLinearise() {
+    var out = [], start = (CAM.head - CAM.len + CAM.cap * 2) % CAM.cap;
+    for (var i = 0; i < CAM.len; i++) out.push(CAM.buf[(start + i) % CAM.cap]);
+    return out;
+  }
+
+  /* the recorded pair, interpolated to a moment in simulation time */
+  function camAt(t, which, out) {
+    var fr = CAM.frames, n = fr.length;
+    if (!n) return out;
+    var lo = 0, hi = n - 1;
+    if (t <= fr[0].t) { camCopy(out, fr[0][which]); return out; }
+    if (t >= fr[hi].t) { camCopy(out, fr[hi][which]); return out; }
+    while (hi - lo > 1) {
+      var mid = (lo + hi) >> 1;
+      if (fr[mid].t <= t) lo = mid; else hi = mid;
+    }
+    var A = fr[lo][which], B = fr[hi][which];
+    var span = fr[hi].t - fr[lo].t || 1e-6;
+    var k = (t - fr[lo].t) / span;
+    out.x = A.x + (B.x - A.x) * k;
+    out.y = A.y + (B.y - A.y) * k;
+    /* facing is an angle: go the short way round */
+    var da = ((B.facing - A.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    out.facing = A.facing + da * k;
+    out.hp = A.hp + (B.hp - A.hp) * k;
+    out.bob = A.bob; out.stride = A.stride;
+    /* pose state is not a number, so it snaps rather than blends */
+    out.st = A.st; out.stT = A.stT + (k * span);
+    return out;
+  }
+
+  function camBegin(sim) {
+    if (!CAM.on || CAM.len < 8) return false;
+    var deaths = sim.events.filter(function (e) { return e.type === "death"; });
+    var last = deaths[deaths.length - 1];
+    if (!last) return false;
+
+    CAM.frames = camLinearise();
+    CAM.loser = last.id;
+    CAM.victor = sim.winner != null ? sim.winner : (CAM.ids[0] === last.id ? CAM.ids[1] : CAM.ids[0]);
+    CAM.killT = last.t;
+    CAM.mode = (last.by != null) ? "kill" : "verdict";
+    CAM.hit = null;
+    for (var i = sim.events.length - 1; i >= 0; i--) {
+      var e = sim.events[i];
+      if (e.type === "hit" && e.to === last.id) { CAM.hit = e; break; }
+    }
+    /* Two fighters standing one behind the other read as a single smudge,
+       and where they happen to be standing when it ends is pure chance. So
+       the camera is rolled once, at the moment of contact, until the line
+       between them lies flat across the frame. The world turns with it and
+       the fighters are counter-rotated back upright, which is the difference
+       between rolling a camera and tipping the arena over. Locked off for
+       the whole shot, so nothing swims. */
+    var kf = CAM.frames[CAM.frames.length - 1];
+    for (var f2 = 0; f2 < CAM.frames.length; f2++) {
+      if (CAM.frames[f2].t >= CAM.killT) { kf = CAM.frames[f2]; break; }
+    }
+    CAM.roll = -Math.atan2(kf.b.y - kf.a.y, kf.b.x - kf.a.x);
+
+    CAM.a = camSlotF(); CAM.b = camSlotF();
+    CAM.t = 0; CAM.playing = true; CAM.done = true;
+    CAM.blur = 0; CAM.flash = 0; CAM.shake = 0; CAM.roared = false;
+    document.addEventListener("keydown", camSkip);
+    cv.parentElement.addEventListener("click", camSkip);
+    $("arena").classList.add("cinema");
+    return true;
+  }
+
+  function camSkip() { if (CAM.playing) camEnd(); }
+  function camWillPlay() { return !!(CAM.on && CAM.len > 8 && !CAM.done); }
+
+  function camEnd() {
+    CAM.playing = false;
+    document.removeEventListener("keydown", camSkip);
+    if (cv && cv.parentElement) cv.parentElement.removeEventListener("click", camSkip);
+    $("arena").classList.remove("cinema");
+    cancelAnimationFrame(state.raf);
+    showResult();
+  }
+
+  /* ── the shot ──────────────────────────────────────────────── */
+  function key(t, pts) {
+    for (var i = 0; i < pts.length - 1; i++) {
+      if (t <= pts[i + 1][0]) {
+        var a = pts[i], b = pts[i + 1];
+        var k = (t - a[0]) / ((b[0] - a[0]) || 1e-6);
+        k = k < 0 ? 0 : k > 1 ? 1 : k;
+        k = k * k * (3 - 2 * k);
+        return a[1] + (b[1] - a[1]) * k;
+      }
+    }
+    return pts[pts.length - 1][1];
+  }
+
+  /* how far into the replay we are, in simulation seconds. Time runs fast
+     at the top of the shot and eases to a standstill on the contact, so the
+     approach reads quick and the blow itself crawls. */
+  function camSimTime(ct) {
+    var u = Math.min(1, ct / KC.contact);
+    var k = 1 - Math.pow(1 - u, 2.4);
+    return CAM.killT - KC.pre * (1 - k);
+  }
+
+  function camFallK() {
+    if (CAM.mode === "verdict") {
+      return key(CAM.t, [[VC.fallAt, 0], [VC.fallAt + 0.42, 0.75], [VC.fallEnd, 1]]);
+    }
+    var s = KC.contact + KC.stop;
+    return key(CAM.t, [[s, 0], [s + 0.40, 0.72], [KC.fallEnd, 1]]);
+  }
+
+  function camUpdate(dt) {
+    CAM.t += dt;
+    CAM.flash = Math.max(0, CAM.flash - dt * 5.5);
+    CAM.shake = Math.max(0, CAM.shake - dt * 3.2);
+
+    if (CAM.mode === "kill") {
+      /* the replay itself, then the frozen frame, then the authored fall */
+      var st = CAM.t <= KC.contact ? camSimTime(CAM.t) : CAM.killT;
+      camAt(st, "a", CAM.a);
+      camAt(st, "b", CAM.b);
+
+      if (!CAM.roared && CAM.t >= KC.contact) {
+        CAM.roared = true;
+        CAM.flash = 1; CAM.shake = 1.4;
+        var h = CAM.hit;
+        if (h) {
+          var was = state.particles.length;
+          bloodSpray(h.x, h.y, h.ux, h.uy, 52);
+          for (var q = was; q < state.particles.length; q++) {
+            state.particles[q].r *= 0.42;
+            state.particles[q].vx *= 0.62;
+            state.particles[q].vy *= 0.62;
+          }
+        }
+        var loP = CAM.loser === CAM.ids[0] ? CAM.a : CAM.b;
+        bloodStain(loP.x, loP.y + 6, 16);
+        blip(58, 0.5, "sawtooth", 0.10, 34);
+        noise(0.32, 0.07, 0);
+        Stadium.cheer(1);
+      }
+    } else {
+      var last = CAM.frames[CAM.frames.length - 1];
+      camCopy(CAM.a, last.a); camCopy(CAM.b, last.b);
+      CAM.a.bob += dt * 1.2; CAM.b.bob += dt * 1.2;
+      CAM.a.st = CAM.b.st = "ready";
+      if (!CAM.roared && CAM.t >= VC.fallAt) {
+        CAM.roared = true;
+        CAM.shake = 0.9;
+        blip(70, 0.55, "sawtooth", 0.085, 38);
+        noise(0.3, 0.06, 0);
+        Stadium.cheer(1);
+      }
+    }
+    Stadium.update(dt * 0.5);
+  }
+
+  function camView(w, h) {
+    var lo = CAM.loser === CAM.ids[0] ? CAM.a : CAM.b;
+    var vi = CAM.loser === CAM.ids[0] ? CAM.b : CAM.a;
+    var bias = CAM.mode === "kill"
+      ? key(CAM.t, [[KC.contact - 0.3, 0.5], [KC.contact + 0.5, 0.68], [KC.fallEnd, 0.62]])
+      : key(CAM.t, [[VC.fallAt, 0.5], [VC.fallEnd, 0.66]]);
+    /* A tight close-up puts nothing but sand behind them, and two gladiators
+       in a brown void could be anywhere. Staying wider keeps the podium wall
+       and the near stands in the top of the frame, which is most of what
+       makes the shot read as a colosseum. The card at the end pulls back
+       further still and hands the building back. */
+    /* The pair sit low in the frame and the camera keeps just enough height
+       above them for the podium wall and the first bank of seats to show
+       along the top edge. Any tighter and the background is nothing but
+       sand, which could be anywhere; any wider and the fighters are specks.
+       The sand's far edge is 0.82R above centre, so the zoom is pinned to
+       whatever still clears it. */
+    var z = CAM.mode === "kill"
+      ? key(CAM.t, [[0, 2.90], [KC.contact - 0.45, 2.68], [KC.contact, 3.10],
+                    [KC.contact + KC.stop, 2.84], [KC.fallEnd, 2.52], [KC.total, 2.05]])
+      : key(CAM.t, [[0, 2.70], [VC.thumbIn, 2.45], [VC.fallAt, 2.68],
+                    [VC.fallEnd, 2.40], [KC.total, 2.00]]);
+    var drift = Math.sin(CAM.t * 0.9) * 2 + Math.sin(CAM.t * 2.3) * 0.8;
+    return {
+      z: z,
+      fx: vi.x + (lo.x - vi.x) * bias + drift * 0.4,
+      fy: vi.y + (lo.y - vi.y) * bias - 4 + Math.cos(CAM.t * 1.1) * 1.4,
+      sx: (Math.random() - 0.5) * 16 * CAM.shake,
+      sy: (Math.random() - 0.5) * 16 * CAM.shake
+    };
+  }
+
+  /* ── a fighter, with the detail the wide shot cannot afford ── */
+  function heroPose(p, fall) {
+    var base = poseOf(p);
+    if (fall <= 0) return base;
+    /* everything goes slack on the way down */
+    base.a = base.a + (0.9 - base.a) * fall;
+    base.shield = base.shield * (1 - fall);
+    base.lean = base.lean * (1 - fall);
+    base.trail = 0;
+    return base;
+  }
+
+  function drawHero(p, colour, weapon, fall, gone) {
+    var ps = heroPose(p, fall);
+    var fx = Math.cos(p.facing), fy = Math.sin(p.facing);
+    var pct = Math.max(0, p.hp / CFG.hp);
+    var wear = 1 - pct;
+
+    ctx.save();
+    ctx.translate(p.x + fx * ps.lean, p.y + fy * ps.lean * 0.8);
+    ctx.rotate(-CAM.roll);
+
+    /* shadow stays on the ground and spreads as the body meets it */
+    ctx.globalAlpha = 0.34;
+    ctx.fillStyle = "#2e2418";
+    ellipse(0, 21, 19 + fall * 11, 7 + fall * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.scale(SC, SC);
+    if (fall > 0) {
+      ctx.translate(0, 9 * fall);
+      ctx.rotate(fall * 1.45 * (p.facing > 0 ? 1 : -1));
+      ctx.translate(0, -9 * fall);
+    }
+
+    var hurt = p.st === "hurt";
+    var skin = "#d3ba97", skinDk = "#a98c67";
+    var leather = "#6d5a3f", leatherDk = "#4a3c28";
+    var bronze = "#9a7a42", bronzeDk = "#6b5228";
+    var steel = "#b9bfc8", steelDk = "#7b8189";
+
+    /* ── weapon arm, behind the body ── */
+    ctx.save();
+    ctx.rotate(p.facing + CAM.roll);
+    drawHeroArm(ps.a, skin, steelDk);
+    drawHeroWeapon(weapon, ps.a, ps.trail);
+    ctx.restore();
+
+    /* ── legs: greave, sandal, the strapping up the calf ── */
+    var step = Math.sin(p.stride) * 2.6 * (1 - fall);
+    [[-3.9 + step * 0.35, 1], [1.0 - step * 0.35, 0]].forEach(function (L, i) {
+      var lx = L[0], len = 7 - Math.abs(step) * 0.22;
+      ctx.fillStyle = i ? skinDk : skin;
+      box(lx, 5, 3.2, len, 1.3); ctx.fill();
+      ctx.fillStyle = i ? bronzeDk : bronze;         // greave
+      box(lx - 0.2, 7.4, 3.6, len * 0.62, 1.4); ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 0.4; ctx.stroke();
+      ctx.fillStyle = leatherDk;
+      ctx.fillRect(lx - 0.4, 5 + len, 4, 1.5);       // sandal
+      ctx.fillStyle = "rgba(0,0,0,.25)";
+      ctx.fillRect(lx, 6.2, 3.2, 0.5);
+    });
+
+    /* ── skirt: hanging straps that swing a beat behind the body ── */
+    var sway = Math.sin(p.bob * 0.9) * 0.7 + step * 0.25;
+    ctx.fillStyle = leather;
+    for (var s = 0; s < 5; s++) {
+      var sx = -5.2 + s * 2.2;
+      box(sx + sway * (0.3 + s * 0.06), 3.4, 1.8, 5.6, 0.8); ctx.fill();
+    }
+    ctx.fillStyle = "rgba(0,0,0,.22)";
+    ctx.fillRect(-5.4, 3.4, 11, 0.9);
+
+    /* ── torso: cuirass, belt, shoulder plate ── */
+    ctx.fillStyle = hurt ? "#ffdcd6" : colour;
+    box(-5.4, -6.6, 10.8, 11, 3.2); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.42)"; ctx.lineWidth = 0.9; ctx.stroke();
+    /* the muscled line of the breastplate */
+    ctx.strokeStyle = "rgba(255,255,255,.20)"; ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(-3.4, -4.4); ctx.quadraticCurveTo(0, -2.2, 3.4, -4.4);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(0,0,0,.20)";
+    ctx.fillRect(-5.4, -1.2, 10.8, 1.7);            // banding
+    ctx.fillStyle = leatherDk;
+    ctx.fillRect(-5.6, 2.0, 11.2, 1.7);             // belt
+    ctx.fillStyle = "#c9a24a";
+    ctx.fillRect(-1.1, 2.0, 2.2, 1.7);              // buckle
+    /* pauldron */
+    ctx.fillStyle = bronze;
+    ctx.beginPath();
+    ctx.arc(3.6, -5.6, 3.0, Math.PI * 0.95, Math.PI * 2.1); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.42)"; ctx.lineWidth = 0.6; ctx.stroke();
+
+    /* wear: blood on the armour, more of it the closer to done they are */
+    if (wear > 0.02) {
+      ctx.fillStyle = "rgba(86,16,13,.62)";
+      var marks = [[-3.2, -3.4, 0.9], [1.8, 0.4, 1.1], [-1.4, 1.2, 0.7],
+                   [3.0, -2.0, 0.8], [-4.0, 0.2, 0.6]];
+      for (var m = 0; m < marks.length; m++) {
+        if (wear < (m + 1) / (marks.length + 1)) break;
+        ellipse(marks[m][0], marks[m][1], marks[m][2], marks[m][2] * 1.5); ctx.fill();
+      }
+    }
+
+    /* ── head and helmet ── */
+    ctx.fillStyle = hurt ? "#fff" : skin;
+    ellipse(0, -10.6, 4.2, 4.3); ctx.fill();
+    ctx.fillStyle = "#4e453b";                       // dome
+    ctx.beginPath();
+    ctx.arc(0, -10.9, 4.6, Math.PI * 1.02, Math.PI * 2.0); ctx.fill();
+    ctx.fillStyle = "#5c5248";
+    ctx.fillRect(-4.7, -11.3, 9.4, 1.5);             // brow band
+    ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.arc(0, -10.9, 4.6, Math.PI * 1.02, Math.PI * 2.0); ctx.stroke();
+    ctx.fillStyle = "#15120f";
+    ctx.fillRect(-3.0, -10.2, 6.0, 1.5);             // eye slit
+    ctx.fillStyle = "#4e453b";
+    ctx.fillRect(-0.5, -10.2, 1.0, 1.5);             // nasal
+    ctx.fillStyle = "#443b33";                       // cheek guards
+    box(-4.6, -9.8, 2.0, 3.4, 0.9); ctx.fill();
+    box(2.6, -9.8, 2.0, 3.4, 0.9); ctx.fill();
+    /* crest, in the manager's colour, bristle by bristle */
+    ctx.strokeStyle = colour; ctx.lineWidth = 0.42;
+    for (var c = 0; c < 11; c++) {
+      var t2 = c / 10, cx2 = -1.3 + t2 * 2.6;
+      var top = -14.9 - Math.sin(t2 * Math.PI) * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx2, -13.7);
+      ctx.quadraticCurveTo(cx2 - 0.4, (top - 13.7) / 2, cx2 - 0.8, top);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#3a332c";
+    box(-1.7, -14.3, 3.4, 1.2, 0.5); ctx.fill();     // crest box
+
+    /* ── shield arm, in front ── */
+    ctx.save();
+    ctx.rotate(p.facing + CAM.roll);
+    drawHeroShield(ps.shield, colour, fall);
+    ctx.restore();
+
+    ctx.restore();
+
+    if (!gone) {
+      /* a name and a health bar, but quietly: this is a close-up, not a HUD */
+      ctx.save();
+      ctx.rotate(-CAM.roll);
+      ctx.globalAlpha = 0.9 * (1 - fall) * key(CAM.t, [[1.5, 1], [2.1, 0]]);
+      ctx.font = "600 5.6px Inter, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 2.2; ctx.strokeStyle = "rgba(0,0,0,.8)";
+      ctx.strokeText(p.name || "", p.x, p.y - 36);
+      ctx.fillStyle = "#f2ece1";
+      ctx.fillText(p.name || "", p.x, p.y - 36);
+      ctx.restore();
+    }
+  }
+
+  function drawHeroArm(ang, skin, steelDk) {
+    /* shoulder to hand in two segments, so the elbow bends into the swing */
+    var hx = Math.cos(ang) * 4.6, hy = Math.sin(ang) * 4.6;
+    var sx = 1.6, sy = -3.6;
+    var mx = (sx + hx) / 2 - Math.sin(ang) * 1.6;
+    var my = (sy + hy) / 2 + Math.cos(ang) * 1.6;
+    ctx.strokeStyle = skin; ctx.lineCap = "round";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(mx, my); ctx.stroke();
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.strokeStyle = steelDk; ctx.lineWidth = 1.1;       // vambrace
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(hx * 0.86, hy * 0.86); ctx.stroke();
+  }
+
+  function drawHeroWeapon(W, ang, trail) {
+    if (trail > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = 0.30 * trail;
+      ctx.strokeStyle = "#f6f2e6"; ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, W.len * 0.92, ang - 1.6 * trail, ang);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.rotate(ang);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#2b2118"; ctx.lineWidth = 3.0;     // grip wrap
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W.len * 0.30, 0); ctx.stroke();
+    ctx.strokeStyle = W.hilt; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(W.len * 0.28, 0); ctx.lineTo(W.len * 0.55, 0); ctx.stroke();
+    ctx.fillStyle = "#c9a24a";
+    ctx.fillRect(W.len * 0.5, -2.4, 1.4, 4.8);            // guard
+    ctx.strokeStyle = W.blade; ctx.lineWidth = 3.0;
+    if (W.kind === "sword" || W.kind === "pole") {
+      ctx.beginPath(); ctx.moveTo(W.len * 0.54, 0); ctx.lineTo(W.len, 0); ctx.stroke();
+    } else if (W.kind === "trident") {
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(W.len * 0.54, 0); ctx.lineTo(W.len, 0);
+      ctx.moveTo(W.len * 0.76, -4.4); ctx.lineTo(W.len, -4.4);
+      ctx.moveTo(W.len * 0.76, 4.4); ctx.lineTo(W.len, 4.4);
+      ctx.moveTo(W.len * 0.76, -4.4); ctx.lineTo(W.len * 0.76, 4.4);
+      ctx.stroke();
+    } else if (W.kind === "axe") {
+      ctx.beginPath(); ctx.moveTo(W.len * 0.54, 0); ctx.lineTo(W.len * 0.8, 0); ctx.stroke();
+      ctx.fillStyle = W.blade;
+      ctx.beginPath();
+      ctx.moveTo(W.len * 0.72, -1.4); ctx.lineTo(W.len, -7);
+      ctx.lineTo(W.len + 2.6, 0); ctx.lineTo(W.len, 7); ctx.closePath(); ctx.fill();
+    } else {
+      ctx.beginPath(); ctx.moveTo(W.len * 0.54, 0); ctx.lineTo(W.len * 0.84, 0); ctx.stroke();
+      ctx.fillStyle = W.blade;
+      ctx.beginPath(); ctx.arc(W.len, 0, 4.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(0,0,0,.25)";
+      ctx.beginPath(); ctx.arc(W.len + 1.2, 1.2, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+    /* the light along the edge, and a dark one under it */
+    ctx.strokeStyle = "rgba(0,0,0,.32)"; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.moveTo(W.len * 0.56, 1.4); ctx.lineTo(W.len * 0.96, 1.4); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(W.len * 0.58, -1.1); ctx.lineTo(W.len * 0.94, -1.1); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHeroShield(raise, colour, fall) {
+    var x = 7.4 + raise * 6.5 - fall * 4, y = 7.0 - raise * 7 + fall * 5;
+    var rx = 4.9 + raise * 1.7, ry = 6.9 + raise * 1.6;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(fall * 0.9);
+    ctx.fillStyle = "#6b5637";
+    ellipse(0, 0, rx, ry); ctx.fill();
+    ctx.fillStyle = colour;                                 // painted field
+    ctx.globalAlpha = 0.40;
+    ellipse(0, 0, rx * 0.74, ry * 0.74); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(0,0,0,.40)"; ctx.lineWidth = 0.5;
+    ellipse(0, 0, rx, ry); ctx.stroke();
+    ctx.strokeStyle = "#a98436"; ctx.lineWidth = 0.9;       // rim
+    ellipse(0, 0, rx, ry); ctx.stroke();
+    ctx.fillStyle = "#b9bfc8";                              // boss
+    ellipse(0, 0, rx * 0.30, rx * 0.30); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 0.7;
+    ellipse(0, 0, rx * 0.30, rx * 0.30); ctx.stroke();
+    ctx.fillStyle = "#8d7248";                              // studs
+    for (var i = 0; i < 6; i++) {
+      var a = i / 6 * Math.PI * 2 + 0.4;
+      ellipse(Math.cos(a) * rx * 0.62, Math.sin(a) * ry * 0.62, 0.9, 0.9); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /* ── the emperor's thumb, for the bouts the clock decides ──
+     Built from overlapping primitives — a fist, three knuckles down one
+     edge, a wrist, a thumb — and filled twice: once fat and dark, once at
+     size in gold. That gives one clean silhouette with an outline and no
+     interior seams, which is what makes the gesture read at a glance. A
+     rounded rectangle with a stub on it does not look like a hand. */
+  function thumbParts(g) {
+    return [
+      function () { g.beginPath(); rrect(g, -32, -44, 56, 50, 15); },   // fist
+      function () { g.beginPath(); g.arc(-31, -32, 9.5, 0, TAU); },     // knuckles
+      function () { g.beginPath(); g.arc(-31, -17, 9.5, 0, TAU); },
+      function () { g.beginPath(); g.arc(-30, -2, 9, 0, TAU); },
+      function () { g.beginPath(); rrect(g, 16, -40, 32, 32, 11); },    // wrist
+      function () { g.beginPath(); rrect(g, -5, -4, 27, 50, 13.5); }    // thumb
+    ];
+  }
+
+  function drawThumb(w, h) {
+    var inK = key(CAM.t, [[VC.thumbIn - 0.55, 0], [VC.thumbIn, 1]]);
+    if (inK <= 0.001) return;
+    /* held out level while he decides, then turned */
+    var turn = key(CAM.t, [[VC.thumbIn + 0.35, 0], [VC.thumbTurn, 1]]);
+    var outK = key(CAM.t, [[VC.fallEnd - 0.2, 1], [VC.fallEnd + 0.5, 0]]);
+    var alpha = inK * outK;
+    if (alpha <= 0.001) return;
+
+    var S = (h / 900) * 1.75;
+    var cx = w * 0.5, cy = h * 0.30 - (1 - inK) * h * 0.10;
+    var ink = "#2a1c0c";
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    var sg = ctx.createRadialGradient(cx, cy, 8, cx, cy, 165 * S);
+    sg.addColorStop(0, "rgba(8,5,3,.60)");
+    sg.addColorStop(1, "rgba(8,5,3,0)");
+    ctx.fillStyle = sg;
+    ctx.beginPath(); ctx.arc(cx, cy, 165 * S, 0, TAU); ctx.fill();
+
+    ctx.translate(cx, cy);
+    ctx.scale(S, S);
+    ctx.rotate((1 - turn) * -Math.PI / 2);
+
+    var parts = thumbParts(ctx);
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.strokeStyle = ink; ctx.lineWidth = 7; ctx.fillStyle = ink;
+    parts.forEach(function (part) { part(); ctx.fill(); ctx.stroke(); });
+
+    ctx.fillStyle = "#e8c887";
+    parts.forEach(function (part, i) { if (i === 5) return; part(); ctx.fill(); });
+    ctx.fillStyle = "#f2dca6";
+    parts[5](); ctx.fill();
+
+    ctx.fillStyle = "#8f2b2b";                       // the cuff
+    ctx.beginPath(); rrect(ctx, 30, -38, 18, 28, 8); ctx.fill();
+    ctx.strokeStyle = ink; ctx.lineWidth = 2.4; ctx.stroke();
+
+    ctx.strokeStyle = "rgba(42,28,12,.5)"; ctx.lineWidth = 2.2;
+    [-24.5, -9.5].forEach(function (y) {             // the curled fingers
+      ctx.beginPath(); ctx.moveTo(-38, y); ctx.lineTo(-10, y); ctx.stroke();
+    });
+    ctx.strokeStyle = ink; ctx.lineWidth = 2.6;      // thumb clear of the palm
+    ctx.beginPath(); ctx.arc(-5, 2, 10, -0.35, 1.5); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  var CAM_ANCHOR = 0.66;
+
+  /* Nothing in the backdrop moves, so it is built once when the camera cuts
+     in rather than every frame. Blurring a full canvas per frame cost about
+     two thirds of the budget; baked, it is one drawImage.
+
+     The wall is drawn flat rather than sampled out of the stadium bitmap.
+     Lifting a strip off the bitmap brought the ellipse with it, so the
+     courses curved away into the sand at both ends and the whole thing read
+     as a vault. From down on the sand looking across at the far side it is
+     level: a podium wall with its gates, a coping, the banks of seating
+     stacked above it, and the arcade along the top. */
+  function camBuildBackdrop(w, h) {
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.floor(w * DPR));
+    c.height = Math.max(1, Math.floor(h * DPR));
+    var g = c.getContext("2d");
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    var horizon = h * 0.50;          // where the wall stands out of the sand
+    var wallH   = h * 0.135;
+    var wallTop = horizon - wallH;
+    var rng = Sim.makeRng(4242);
+
+    var sand = g.createLinearGradient(0, horizon, 0, h);
+    sand.addColorStop(0, "#ab9471");
+    sand.addColorStop(0.34, "#a08a66");
+    sand.addColorStop(1, "#5d4e39");
+    g.fillStyle = sand;
+    g.fillRect(0, horizon - 2, w, h - horizon + 2);
+
+    /* A packed stand at this distance is a mottled mass, not marks on a
+       page. Tidy dark specks on pale stone with clean gaps between them
+       blurred into rows of type, so each band starts as a dark crowd and the
+       bodies are laid over it overlapping, in tones either side of that,
+       with the stone showing only as the thin lip at the front of a step. */
+    function tier(y0, y1, stone, rows) {
+      g.fillStyle = stone;
+      g.fillRect(0, y0, w, y1 - y0);
+      var step = (y1 - y0) / rows;
+      var TONES = ["#3a2d21", "#2a2018", "#4a3928", "#584734", "#1f1811",
+                   "#665238", "#7d6849", "#332820"];
+      for (var r = 0; r < rows; r++) {
+        var ry = y0 + r * step;
+        g.fillStyle = "#382c20";
+        g.fillRect(0, ry + step * 0.16, w, step * 0.80);
+        var pitch = 7 + rng() * 3;
+        for (var px = -10; px < w + 10; px += pitch) {
+          var pw = pitch * (1.5 + rng() * 1.1);
+          var ph = step * (0.62 + rng() * 0.34);
+          var py = ry + step * 0.98 - ph + (rng() - 0.5) * step * 0.16;
+          g.fillStyle = TONES[(rng() * TONES.length) | 0];
+          g.fillRect(px + (rng() - 0.5) * 3, py, pw, ph);
+          if (rng() < 0.34) {                       // a head catching the light
+            g.fillStyle = rng() < 0.5 ? "#9a8464" : "#867053";
+            g.fillRect(px + pw * 0.24, py, pw * 0.5, ph * 0.32);
+          }
+        }
+        g.fillStyle = "rgba(226,208,172,.16)";      // the lit lip of the step
+        g.fillRect(0, ry + step - 2, w, 2);
+        g.fillStyle = "rgba(30,22,14,.20)";
+        g.fillRect(0, ry + step, w, 1.5);
+      }
+    }
+    var t1t = wallTop - h * 0.135, t2t = t1t - h * 0.155;
+    tier(t1t, wallTop, "#93805c", 3);
+    g.fillStyle = "#463a29";                        // dividing wall
+    g.fillRect(0, t1t - h * 0.022, w, h * 0.022);
+    g.fillStyle = "rgba(255,244,214,.22)";
+    g.fillRect(0, t1t - h * 0.022, w, 2);
+    tier(t2t, t1t - h * 0.022, "#877554", 3);
+
+    /* the arcade along the top */
+    var arcB = t2t, arcT = Math.max(0, t2t - h * 0.10);
+    g.fillStyle = "#6a5739";
+    g.fillRect(0, arcT, w, arcB - arcT);
+    var aw = w / 14;
+    for (var a = 0; a < 15; a++) {
+      var ax2 = a * aw + aw * 0.22, awd = aw * 0.56, ah2 = (arcB - arcT) * 0.72;
+      g.fillStyle = "#1c1509";
+      g.beginPath();
+      g.moveTo(ax2, arcB - 4);
+      g.lineTo(ax2, arcB - 4 - ah2 * 0.55);
+      g.quadraticCurveTo(ax2 + awd / 2, arcB - 4 - ah2 * 1.12, ax2 + awd, arcB - 4 - ah2 * 0.55);
+      g.lineTo(ax2 + awd, arcB - 4);
+      g.closePath(); g.fill();
+    }
+    g.fillStyle = "#241d15";
+    g.fillRect(0, 0, w, arcT + 2);
+    g.fillStyle = "rgba(226,205,166,.30)";
+    g.fillRect(0, arcT, w, 3);
+
+    /* the podium wall, with its gates */
+    var wg = g.createLinearGradient(0, wallTop, 0, horizon);
+    wg.addColorStop(0, "#a48d66");
+    wg.addColorStop(0.55, "#8b7654");
+    wg.addColorStop(1, "#65563d");
+    g.fillStyle = wg;
+    g.fillRect(0, wallTop, w, wallH);
+
+    var courses = 4, ch = wallH / courses;
+    g.strokeStyle = "rgba(64,46,26,.32)"; g.lineWidth = 1.6;
+    for (var cc = 1; cc < courses; cc++) {
+      g.beginPath(); g.moveTo(0, wallTop + cc * ch); g.lineTo(w, wallTop + cc * ch); g.stroke();
+    }
+    var bw = w / 22;
+    for (var row = 0; row < courses; row++) {
+      var off = (row % 2) * bw * 0.5;
+      for (var bx = off; bx < w; bx += bw) {
+        g.beginPath();
+        g.moveTo(bx, wallTop + row * ch);
+        g.lineTo(bx, wallTop + (row + 1) * ch);
+        g.stroke();
+      }
+    }
+    var gw = w / 5;
+    for (var gi = 0; gi < 5; gi++) {
+      var gx = gi * gw + gw * 0.34, gwd = gw * 0.32, gh = wallH * 0.66;
+      g.fillStyle = "#150f09";
+      g.beginPath();
+      g.moveTo(gx, horizon);
+      g.lineTo(gx, horizon - gh * 0.58);
+      g.quadraticCurveTo(gx + gwd / 2, horizon - gh * 1.16, gx + gwd, horizon - gh * 0.58);
+      g.lineTo(gx + gwd, horizon);
+      g.closePath(); g.fill();
+      g.strokeStyle = "rgba(226,205,166,.34)"; g.lineWidth = 2; g.stroke();
+    }
+    g.fillStyle = "#c2ab84";                        // coping along the top
+    g.fillRect(0, wallTop - 4, w, 7);
+    g.fillStyle = "rgba(40,28,14,.5)";
+    g.fillRect(0, wallTop + 3, w, 2);
+
+    var fs = g.createLinearGradient(0, horizon - 3, 0, horizon + h * 0.10);
+    fs.addColorStop(0, "rgba(26,17,8,.62)");
+    fs.addColorStop(1, "rgba(26,17,8,0)");
+    g.fillStyle = fs;
+    g.fillRect(0, horizon - 3, w, h * 0.11);
+
+    /* throw the whole thing out of focus and drop it back */
+    var blur = document.createElement("canvas");
+    blur.width = c.width; blur.height = c.height;
+    var bg2 = blur.getContext("2d");
+    bg2.setTransform(DPR, 0, 0, DPR, 0, 0);
+    try { bg2.filter = "blur(5px)"; } catch (e) { }
+    bg2.drawImage(c, 0, 0, w, h);
+    try { bg2.filter = "none"; } catch (e) { }
+
+    var out = document.createElement("canvas");
+    out.width = c.width; out.height = c.height;
+    var o = out.getContext("2d");
+    o.setTransform(DPR, 0, 0, DPR, 0, 0);
+    o.drawImage(blur, 0, 0, w, h);
+
+    var dg = o.createLinearGradient(0, 0, 0, h * 0.64);
+    dg.addColorStop(0, "rgba(11,8,5,.72)");
+    dg.addColorStop(0.55, "rgba(11,8,5,.46)");
+    dg.addColorStop(horizon / (h * 0.64), "rgba(11,8,5,.40)");
+    dg.addColorStop(1, "rgba(11,8,5,0)");
+    o.fillStyle = dg;
+    o.fillRect(0, 0, w, h * 0.64);
+
+    var ay = h * CAM_ANCHOR;
+    var kg = o.createRadialGradient(w / 2, ay - h * 0.03, 10, w / 2, ay, Math.min(w, h) * 0.46);
+    kg.addColorStop(0, "rgba(255,228,182,.20)");
+    kg.addColorStop(0.5, "rgba(255,216,164,.07)");
+    kg.addColorStop(1, "rgba(255,228,182,0)");
+    o.fillStyle = kg;
+    o.fillRect(0, 0, w, h);
+
+    CAM.back = out;
+
+    var v = document.createElement("canvas");
+    v.width = c.width; v.height = c.height;
+    var vg2 = v.getContext("2d");
+    vg2.setTransform(DPR, 0, 0, DPR, 0, 0);
+    var vgr = vg2.createRadialGradient(w / 2, h * 0.52, Math.min(w, h) * 0.30,
+                                       w / 2, h * 0.52, Math.max(w, h) * 0.74);
+    vgr.addColorStop(0, "rgba(0,0,0,0)");
+    vgr.addColorStop(1, "rgba(0,0,0,.58)");
+    vg2.fillStyle = vgr;
+    vg2.fillRect(0, 0, w, h);
+    CAM.vig = v;
+  }
+
+  function camDraw() {
+    var w = cv.width / DPR, h = cv.height / DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var view = camView(w, h);
+    var fall = camFallK();
+    var loserIsA = CAM.loser === CAM.ids[0];
+    var lo = loserIsA ? CAM.a : CAM.b;
+    var vi = loserIsA ? CAM.b : CAM.a;
+    var loF = state.sim.fighters[CAM.loser];
+    var viF = state.sim.fighters[CAM.victor];
+    lo.name = loF.name; vi.name = viF.name;
+
+    if (!CAM.back || CAM.backW !== w || CAM.backH !== h) {
+      camBuildBackdrop(w, h);
+      CAM.backW = w; CAM.backH = h;
+    }
+    ctx.drawImage(CAM.back, 0, 0, w, h);
+
+    var ax = w / 2 + view.sx, ay = h * CAM_ANCHOR + view.sy;
+
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.scale(view.z, view.z);
+    ctx.rotate(CAM.roll);
+    ctx.translate(-view.fx, -view.fy);
+
+    /* what the bout left on the sand */
+    ctx.save();
+    state.blood.forEach(function (b) {
+      ctx.globalAlpha = b.a * 0.4;
+      ctx.fillStyle = b.c || "#6d1512";
+      ellipse(b.x, b.y, b.r, b.r * 0.52); ctx.fill();
+    });
+    ctx.restore();
+    state.corpses.forEach(function (c) {
+      ctx.save();
+      ctx.translate(c.x, c.y + 4); ctx.rotate(c.rot);
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = "#3a2c1d"; ellipse(0, 4, 15, 6); ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = c.c; box(-11, -3, 22, 8, 4); ctx.fill();
+      ctx.restore();
+    });
+
+    /* whoever is going down goes behind whoever is still up */
+    var order = (fall > 0.08 || lo.y <= vi.y)
+      ? [[lo, loF, fall, true], [vi, viF, 0, false]]
+      : [[vi, viF, 0, false], [lo, loF, fall, true]];
+    order.forEach(function (o) {
+      drawHero(o[0], o[1].color, o[1].weapon, o[2], o[3] && fall > 0.85);
+    });
+
+    drawParticles(CAM.mode === "kill" && CAM.t < KC.contact ? 0.004 : 0.010);
+    ctx.restore();
+
+    /* dust hanging in the light */
+    ctx.fillStyle = "rgba(255,234,200,.9)";
+    for (var dm = 0; dm < 70; dm++) {
+      var dx = ((dm * 149) % 100) / 100 * w;
+      var dy = h * 0.30 + (((dm * 71) % 100) / 100) * h * 0.62
+             - ((CAM.t * (7 + (dm % 5) * 4)) % (h * 0.6));
+      if (dy < h * 0.26) dy += h * 0.62;
+      ctx.globalAlpha = 0.05 + 0.13 * (0.5 + 0.5 * Math.sin(CAM.t * 1.6 + dm));
+      ctx.fillRect(dx + Math.sin(CAM.t * 0.7 + dm) * 6, dy, 1.6, 1.6);
+    }
+    ctx.globalAlpha = 1;
+
+    /* ── the frame around it ── */
+    if (CAM.flash > 0.01) {
+      ctx.fillStyle = "rgba(255,248,232," + (CAM.flash * 0.72) + ")";
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (CAM.mode === "verdict") drawThumb(w, h);
+
+    var bar = key(CAM.t, [[0, 0], [KC.cutIn, 1]]) * h * 0.105;
+    ctx.fillStyle = "#080705";
+    ctx.fillRect(0, 0, w, bar);
+    ctx.fillRect(0, h - bar, w, bar);
+
+    if (CAM.vig) ctx.drawImage(CAM.vig, 0, 0, w, h);
+
+    camTitles(w, h, bar, viF, loF);
+  }
+
+  function camTitles(w, h, bar, viF, loF) {
+    var eyebrow = CAM.mode === "kill" ? "THE KILLING BLOW" : "THE CLOCK RUNS OUT";
+    var a1 = key(CAM.t, [[0.18, 0], [0.6, 1], [1.7, 1], [2.2, 0]]);
+    if (a1 > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = a1;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#d9a441";
+      ctx.font = "700 " + Math.max(12, Math.round(w * 0.0135)) + "px Cinzel, Georgia, serif";
+      tracked(ctx, eyebrow, w / 2, bar + h * 0.085, Math.max(3, w * 0.0042));
+      ctx.globalAlpha = a1 * 0.85;
+      ctx.fillStyle = "#a1968a";
+      ctx.font = "600 " + Math.max(10, Math.round(w * 0.0098)) + "px Inter, system-ui, sans-serif";
+      ctx.fillText(loF.name + "  falls to  " + viF.name, w / 2, bar + h * 0.125);
+      ctx.restore();
+    }
+
+    var cardAt = CAM.mode === "kill" ? KC.fallEnd : VC.fallEnd + 0.25;
+    var a2 = key(CAM.t, [[cardAt, 0], [cardAt + 0.45, 1]]);
+    if (a2 > 0.01) {
+      ctx.save();
+      /* a scrim under the card, or the name sits in the fallen man's ribs */
+      var sc = ctx.createLinearGradient(0, h - bar - h * 0.34, 0, h - bar);
+      sc.addColorStop(0, "rgba(8,6,4,0)");
+      sc.addColorStop(1, "rgba(8,6,4,.82)");
+      ctx.globalAlpha = a2;
+      ctx.fillStyle = sc;
+      ctx.fillRect(0, h - bar - h * 0.34, w, h * 0.34);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#a1968a";
+      ctx.font = "600 " + Math.max(10, Math.round(w * 0.0095)) + "px Inter, system-ui, sans-serif";
+      tracked(ctx, "THE SANDS ARE STILL", w / 2, h - bar - h * 0.135, Math.max(3, w * 0.0038));
+      ctx.fillStyle = "#f0cd7d";
+      ctx.font = "700 " + Math.max(24, Math.round(w * 0.034)) + "px Cinzel, Georgia, serif";
+      ctx.fillText(viF.name, w / 2, h - bar - h * 0.082);
+      ctx.fillStyle = "#a1968a";
+      ctx.font = "400 " + Math.max(11, Math.round(w * 0.011)) + "px Inter, system-ui, sans-serif";
+      ctx.fillText("takes the first overall pick", w / 2, h - bar - h * 0.048);
+      ctx.restore();
+    }
+
+    var a3 = key(CAM.t, [[0.9, 0], [1.4, 0.55], [KC.total - 0.6, 0.55], [KC.total, 0]]);
+    if (a3 > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = a3;
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#8d8377";
+      ctx.font = "400 11px Inter, system-ui, sans-serif";
+      ctx.fillText("click to skip", w - 18, h - bar - 14);
+      ctx.restore();
+    }
+  }
+
   /* ══════════════ main loop ══════════════
      The simulation advances in fixed slices, never in raw frame deltas. A
      seed is only worth anything if it reproduces the same battle, and it
@@ -1233,11 +2145,20 @@
     var sim = state.sim;
     soundBudget = 4;
 
+    if (CAM.playing) {
+      camUpdate(dt);
+      camDraw();
+      if (CAM.t >= KC.total) { camEnd(); return; }
+      state.raf = requestAnimationFrame(loop);
+      return;
+    }
+
     if (!sim.over) {
       state.acc += dt;
       var steps = 0;
       while (state.acc >= FIXED && !sim.over && steps < MAX_STEPS) {
         sim.step(FIXED);
+        camRecord(sim);
         state.acc -= FIXED;
         steps++;
       }
@@ -1272,7 +2193,11 @@
     showCrowdMood();
 
     if (sim.over) {
-      setTimeout(showResult, 1600);
+      /* a beat for the body to settle before the camera moves in */
+      CAM.pending += dt;
+      if (CAM.pending < 0.85) { state.raf = requestAnimationFrame(loop); return; }
+      if (!CAM.done && camBegin(sim)) { state.raf = requestAnimationFrame(loop); return; }
+      setTimeout(showResult, 700);
       return;
     }
     state.raf = requestAnimationFrame(loop);

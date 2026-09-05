@@ -59,6 +59,41 @@ fight, it never influences it, so a seed still replays exactly.
 All the masonry is baked into an offscreen canvas once per size. Only the crowd is
 redrawn each frame.
 
+## The kill cam
+
+The blow that settles first pick against second used to go past in about three frames
+at full speed. Now the bout stops on it.
+
+When the last two are left, the closing seconds of their duel are recorded as they
+happen — the simulation already advances in fixed 120Hz slices, so one frame per slice
+is the fight itself and not a re-run of it. On the final death the camera cuts in for
+six seconds: letterbox, the approach played fast and easing to a standstill on the
+contact, a white flash and a held frame at the moment it lands, then the body going
+down. The fall is authored rather than recorded, because the simulation stops the
+instant health crosses zero and there is nothing after the contact to replay.
+
+Two things make it readable. The camera rolls once, locked off at the angle of the
+killing blow, until the line between the two fighters lies flat across the frame — the
+world turns with it and the fighters are counter-rotated back upright, which is the
+difference between rolling a camera and tipping the arena over. And the backdrop is
+composed rather than literal: a shot tight enough to show a crest has nothing behind it
+but sand, so the far bank of seating is lifted out of the baked stadium bitmap and hung
+across the top of the frame, well out of focus. At that blur the mismatch in scale is
+invisible, which is roughly what a long lens does anyway.
+
+The fighters are drawn with far more detail than the wide shot can afford: segmented
+armour, a helmet with an eye slit and cheek guards, a crest bristle by bristle, a
+two-jointed arm, a shield with a boss and studs, and blood on the plate that tracks how
+close they were to going down themselves. Only two of them are ever on screen.
+
+Click, tap or press a key to skip straight to the draft order. About one bout in eight
+at thirty seconds ends on the bell with no killing blow at all, and those get the
+emperor's verdict instead: the thumb is held out level while he decides, and then it
+turns.
+
+It cannot reach the draft. It runs after the bout is decided, off a buffer of
+positions, and the only thing random in it is which way the blood goes.
+
 ## On fairness
 
 This decides real stakes, so the simulation is deliberately even-handed.

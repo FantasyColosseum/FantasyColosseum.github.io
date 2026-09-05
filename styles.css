@@ -198,3 +198,10 @@ button { font-family: inherit; }
   .stage { height: 58vh; }
   .board { border-left: 0; border-top: 1px solid var(--line); max-height: 34vh; }
 }
+
+/* ── kill cam: the cinematic owns the screen for six seconds ──── */
+.hud, .board, .announce { transition: opacity .35s ease; }
+#arena.cinema .hud,
+#arena.cinema .board { opacity: .22; pointer-events: none; }
+#arena.cinema .announce { opacity: 0 !important; }
+#arena.cinema .stage { cursor: pointer; }
